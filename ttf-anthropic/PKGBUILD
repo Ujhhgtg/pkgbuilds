@@ -1,0 +1,16 @@
+pkgname=ttf-anthropic
+pkgver=20260514
+pkgrel=1
+_commit=4fdbcccccc3643e79ed16a54c4a25a8ef2d3db50
+pkgdesc='Anthropic Sans, Serif, and Mono TrueType fonts (personal use only)'
+arch=('any')
+url='https://github.com/matthieuhuguet/anthropic-fonts'
+license=('LicenseRef-Proprietary')
+source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+sha256sums=('e7766a3b54ea07e4a9c6a244d82aa38b094d362af0328437e3723d702ad870bc')
+
+package() {
+    cd "$srcdir/anthropic-fonts-$_commit"
+    install -Dm644 -t "$pkgdir/usr/share/fonts/TTF" ttf/*.ttf
+    install -Dm644 README.md "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}
