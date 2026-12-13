@@ -1,13 +1,14 @@
 (() => {
     const { contextBridge, ipcRenderer, ipcMain, shell } = require("electron");
-    const channel = "antigravity-ctx:accounts";
+    const channel = "antigravity-extras:accounts";
     if (process.type === "renderer") {
         if (process.isMainFrame) {
-            contextBridge.exposeInMainWorld("antigravityCtxAccounts", {
+            contextBridge.exposeInMainWorld("antigravityExtrasAccounts", {
                 list: () => ipcRenderer.invoke(channel, { action: "list" }),
-                add: email => ipcRenderer.invoke(channel, { action: "add", email }),
-                park: email => ipcRenderer.invoke(channel, { action: "park", email }),
-                activate: id => ipcRenderer.invoke(channel, { action: "activate", id }),
+                add: () => ipcRenderer.invoke(channel, { action: "add" }),
+                switch: (id, email, signedIn) => ipcRenderer.invoke(channel, { action: "switch", id, email, signedIn }),
+                restore: id => ipcRenderer.invoke(channel, { action: "restore", id }),
+                commit: id => ipcRenderer.invoke(channel, { action: "commit", id }),
                 remove: id => ipcRenderer.invoke(channel, { action: "remove", id }),
             });
         }
@@ -25,10 +26,13 @@
             !getLocalHubWindows().some(window => getHubWebContents(window) === event.sender)) {
             throw new Error("Switch Accounts is only available in a local Antigravity window.");
         }
-        const { action, id, email } = request ?? {};
-        if (!["list", "add", "park", "activate", "remove"].includes(action) ||
-            (id !== undefined && (typeof id !== "string" || id.length !== 32)) ||
-            (email != null && (typeof email !== "string" || email.length > 254))) {
+        const { action, id, email, signedIn } = request ?? {};
+        const validId = typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
+        if (!["list", "add", "switch", "restore", "commit", "remove"].includes(action) ||
+            ((action === "switch" || action === "remove") && !validId) ||
+            ((action === "restore" || action === "commit") && id !== null && !validId) ||
+            (email != null && (typeof email !== "string" || email.length > 254)) ||
+            (action === "switch" && typeof signedIn !== "boolean")) {
             throw new Error("Invalid account request.");
         }
         if (running) throw new Error("Another account operation is in progress. Try again.");
@@ -37,7 +41,7 @@
             return await new Promise(resolve => {
                 let browserFailed = false;
                 const child = execFile("/usr/bin/python", ["-I", "/usr/share/antigravity-extras/account-keyring.py"],
-                    { timeout: action === "add" ? 210000 : 15000, maxBuffer: 65536 }, (error, output) => {
+                    { timeout: action === "add" ? 210000 : 30000, maxBuffer: 65536 }, (error, output) => {
                         if (browserFailed) {
                             resolve({ error: "Could not open the Google sign-in page." });
                             return;
@@ -65,7 +69,7 @@
                     });
                 }
                 child.stdin.on("error", () => {});
-                child.stdin.end(JSON.stringify({ action, id, email }));
+                child.stdin.end(JSON.stringify({ action, id, email, signedIn }));
             });
         } finally {
             running = false;

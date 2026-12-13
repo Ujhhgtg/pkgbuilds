@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -7,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -20,8 +20,8 @@ SERVICE_INTERFACE = "org.freedesktop.Secret.Service"
 ITEM_INTERFACE = "org.freedesktop.Secret.Item"
 PROPERTIES_INTERFACE = "org.freedesktop.DBus.Properties"
 ACTIVE = {"service": "gemini", "username": "antigravity"}
-SAVED = "antigravity-ctx-accounts"
-EMAIL_FIELD = "antigravity-ctx-email"
+SAVED = "antigravity-extras-accounts"
+EMAIL_FIELD = "antigravity-extras-email"
 SERVER = "/opt/Antigravity/resources/bin/language_server"
 TOKEN_FILE = ".gemini/jetski-standalone-oauth-token"
 
@@ -68,11 +68,11 @@ class Keyring:
                 accounts.append({"id": identifier, "email": label})
         return sorted(accounts, key=lambda account: account["email"].casefold())
 
-    def item(self, identifier):
+    def item(self, identifier, *, require_email=True):
         if not isinstance(identifier, str) or not re.fullmatch(r"[a-f0-9]{32}", identifier):
             raise AccountError("Invalid saved account.")
         items = self.search({"service": SAVED, "username": identifier})
-        if len(items) != 1 or not valid_email(self.attributes(items[0]).get(EMAIL_FIELD)):
+        if len(items) != 1 or (require_email and not valid_email(self.attributes(items[0]).get(EMAIL_FIELD))):
             raise AccountError("The saved account is unavailable.")
         return items[0]
 
@@ -81,37 +81,77 @@ class Keyring:
         if prompt != "/":
             raise AccountError("The system keyring requires confirmation to remove this account.")
 
-    def park(self, email):
+    def switch(self, identifier, email, signed_in):
+        target = self.item(identifier)
+        target_email = self.attributes(target)[EMAIL_FIELD]
+        credential = self.lookup({"service": SAVED, "username": identifier})
         active = self.active()
-        if not active:
-            if email:
-                raise AccountError("The current account is not stored in the system keyring.")
-            return None
-        if not valid_email(email):
-            raise AccountError("Wait for Antigravity to load your account email.")
-        identifier = uuid4().hex
-        attributes = self.attributes(active)
-        self.update(active, attributes | {"service": SAVED, "username": identifier, EMAIL_FIELD: email})
-        return identifier
+        previous = None
+        if active:
+            attributes = self.attributes(active)
+            enrolled_email = attributes.get(EMAIL_FIELD, "")
+            if signed_in and valid_email(enrolled_email) and valid_email(email) and enrolled_email.casefold() != email.casefold():
+                raise AccountError("The signed-in account changed. Reopen Switch Accounts and try again.")
+            email = email if valid_email(email) else enrolled_email
+            if signed_in and valid_email(email) and target_email.casefold() == email.casefold():
+                raise AccountError("This account is already signed in.")
+            existing = next((account for account in self.saved()
+                             if valid_email(email) and account["email"].casefold() == email.casefold()), None)
+            if existing and existing["id"] == identifier:
+                # A signed-out retry may select the same email with a newer saved token.
+                # Preserve the old token for rollback without replacing that saved token.
+                existing, email = None, None
+            previous = existing["id"] if existing else uuid4().hex
+            self.save(existing["email"] if existing else email, self.lookup(ACTIVE), previous)
+            if attributes != ACTIVE:
+                self.update(active, ACTIVE)
+        self.store("Antigravity", ACTIVE, credential)
+        return previous
 
-    def activate(self, identifier):
-        if self.active():
-            raise AccountError("Antigravity is already signed in. Try switching again.")
-        item = self.item(identifier)
-        attributes = self.attributes(item)
-        attributes.pop(EMAIL_FIELD)
-        self.update(item, attributes | ACTIVE)
+    def restore(self, previous):
+        if previous is not None:
+            self.item(previous, require_email=False)
+            credential = self.lookup({"service": SAVED, "username": previous})
+            self.store("Antigravity", ACTIVE, credential)
+            self.commit(previous)
+        elif active := self.active():
+            self.delete(active)
 
-    def save(self, email, credential):
-        identifier = uuid4().hex
+    def commit(self, previous):
+        if previous is not None:
+            item = self.item(previous, require_email=False)
+            # Unidentified sessions are temporary rollback snapshots, not saved accounts.
+            if not valid_email(self.attributes(item).get(EMAIL_FIELD)):
+                self.delete(item)
+
+    def lookup(self, attributes):
+        try:
+            result = subprocess.run(["/usr/bin/secret-tool", "lookup", *attribute_args(attributes)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True)
+            credential = result.stdout.removesuffix(b"\n")
+            if 0 < len(credential) < 65536:
+                return credential
+        except (OSError, subprocess.SubprocessError):
+            pass
+        raise AccountError("Could not read the Antigravity credential from your system keyring.")
+
+    def save(self, email, credential, identifier=None):
+        self.store("Antigravity saved account",
+                   {"service": SAVED, "username": identifier or uuid4().hex,
+                    EMAIL_FIELD: email if valid_email(email) else ""}, credential)
+
+    def store(self, label, attributes, credential):
         try:
             subprocess.run(
-                ["/usr/bin/secret-tool", "store", "--label=Antigravity saved account",
-                 "service", SAVED, "username", identifier, EMAIL_FIELD, email],
-                input=credential, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True,
+                ["/usr/bin/secret-tool", "store", f"--label={label}", *attribute_args(attributes)],
+                input=credential, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, check=True,
             )
         except (OSError, subprocess.SubprocessError):
             raise AccountError("Could not save the account in your system keyring.") from None
+
+
+def attribute_args(attributes):
+    return [value for pair in attributes.items() for value in pair]
 
 
 def acquire_account():
@@ -186,16 +226,14 @@ def acquire_account():
                             server.kill()
 
 
-def add(keyring, current_email):
+def add(keyring):
     if not Path("/usr/bin/secret-tool").is_file():
         raise AccountError("Install libsecret to add another Google account.")
     saved = keyring.saved()
     email, credential = acquire_account()
-    if any(email.casefold() == existing.casefold()
-           for existing in [current_email if valid_email(current_email) else "", *(account["email"] for account in saved)]):
+    if any(email.casefold() == account["email"].casefold() for account in saved):
         raise AccountError("This Google account is already listed.")
     keyring.save(email, credential)
-    return None
 
 
 def valid_email(email):
@@ -207,18 +245,21 @@ def handle(keyring, request):
     if action == "list":
         return keyring.saved()
     if action == "add":
-        return add(keyring, request.get("email"))
+        return add(keyring)
     if action == "remove":
         keyring.delete(keyring.item(request.get("id")))
         return None
-    if action not in {"park", "activate"}:
+    if action not in {"switch", "restore", "commit"}:
         raise AccountError("Unknown account action.")
+    if not Path("/usr/bin/secret-tool").is_file():
+        raise AccountError("Install libsecret to switch accounts.")
     if (Path.home() / TOKEN_FILE).exists():
         raise AccountError("Switch Accounts requires native Google sign-in stored in the system keyring.")
-    if action == "activate":
-        keyring.activate(request.get("id"))
-        return None
-    return keyring.park(request.get("email"))
+    if action in {"restore", "commit"}:
+        if "id" not in request:
+            raise AccountError("Invalid previous account.")
+        return getattr(keyring, action)(request.get("id"))
+    return keyring.switch(request.get("id"), request.get("email"), request.get("signedIn") is True)
 
 
 def terminate(_signal, _frame):

@@ -4,10 +4,10 @@ import re
 import struct
 
 IDENTIFIER = rb"[$A-Za-z_][$\w]*"
-PAYLOAD_START = b"\n/* antigravity-ctx accounts start */\n"
-PAYLOAD_END = b"\n/* antigravity-ctx accounts end */\n"
-MOUNT_START = b"/* antigravity-ctx account panel start */"
-MOUNT_END = b"/* antigravity-ctx account panel end */"
+PAYLOAD_START = b"\n/* antigravity-extras accounts start */\n"
+PAYLOAD_END = b"\n/* antigravity-extras accounts end */\n"
+MOUNT_START = b"/* antigravity-extras account panel start */"
+MOUNT_END = b"/* antigravity-extras account panel end */"
 ACCOUNT_TITLE = rb',\{title:"Account",description:"Manage your plan, credentials, and general preferences\."\},'
 
 
@@ -33,26 +33,47 @@ def patch_renderer(source, payload):
     react = unique(rb"(?P<react>" + IDENTIFIER + rb")\.createElement\(" + IDENTIFIER + rb"$",
                    source[title.start() - 200:title.start()], "React binding")["react"]
     preceding = source[max(0, title.start() - 4500):title.start()]
-    auth = unique(rb"\b(?P<auth>" + IDENTIFIER + rb")=" + IDENTIFIER + rb"\(\)\.core\.authService,",
+    auth_hooks = [match["hook"] for match in re.finditer(
+        rb"\bfunction (?P<hook>" + IDENTIFIER + rb")\(\)\{return " + IDENTIFIER
+        + rb"\(\)\.core\.authService\}", source)]
+    auth_expression = IDENTIFIER + rb"\(\)\.core\.authService"
+    if auth_hooks:
+        auth_expression += b"|(?:" + b"|".join(map(re.escape, auth_hooks)) + rb")\(\)"
+    auth = unique(rb"(?<![$\w])(?P<auth>" + IDENTIFIER + rb")=(?:" + auth_expression + rb"),",
                   preceding, "authentication service")["auth"]
     account = unique(
         rb"(?<![$\w])(?P<user>" + IDENTIFIER + rb")=(?P<select>" + IDENTIFIER + rb")\(" + IDENTIFIER + rb"\),"
-        + rb"(?P<auth_state>" + IDENTIFIER + rb")=(?P=select)\(" + IDENTIFIER + rb"\),"
-        + IDENTIFIER + rb'=(?P=auth_state)\?\.state\?\?"signedOut"',
+        + rb"(?P<auth_state>" + IDENTIFIER + rb")=(?P=select)\(" + IDENTIFIER + rb"\),",
         preceding, "account store",
     )
-    page = source[title.end():title.end() + 3600]
+    state_source = preceding[account.end():]
+    state = unique(
+        rb'(?P<state>' + IDENTIFIER + rb')=' + re.escape(account["auth_state"]) + rb'\?\.state\?\?"signedOut",'
+        + rb'|\{authState:(?P<derived>' + IDENTIFIER + rb'),[^{}]{1,500}\}=' + IDENTIFIER
+        + rb'\(' + re.escape(account["auth_state"]) + rb',' + re.escape(account["user"]) + rb'\?\.email\),',
+        state_source, "authentication state",
+    )
+    gcp = unique(rb"(?P<gcp>" + IDENTIFIER + rb")=" + re.escape(account["auth_state"])
+                 + rb"\?\.context\.isGcpTos\?\?!1,", state_source, "Google Cloud state")["gcp"]
+    page = source[title.end():title.end() + 5000]
     element = re.escape(react + b".createElement(")
-    layout = unique(element + rb"(?P<section>" + IDENTIFIER + rb'),\{title:"General"\},'
+    layout = unique(element + rb"(?P<section>" + IDENTIFIER + rb'),\{title:"General"\},\s*'
                     + element + rb"(?P<rows>" + IDENTIFIER + rb"),null,", page, "section layout")
     widgets = unique(element + rb"(?P<row>" + IDENTIFIER + rb'),\{label:"Email",description:'
-                     + re.escape(account["user"]) + rb"\?\.email,rightElement:.{1,300}?"
-                     + element + rb"(?P<button>" + IDENTIFIER + rb'),\{variant:"secondary",size:"sm"',
+                     + rb'(?:' + IDENTIFIER + rb'\?"Hidden":)?' + re.escape(account["user"])
+                     + rb"\?\.email,rightElement:[\s\S]{1,300}?"
+                     + element + rb"(?P<button>" + IDENTIFIER + rb'),\{variant:"secondary",\s*size:"sm"',
                      page, "account widgets")
-    mount = (MOUNT_START + react + b".createElement(antigravityCtxAccountPanel,{react:" + react + b",auth:" + auth
-             + b",useSelect:" + account["select"] + b",currentEmail:" + account["user"] + b"?.email,authState:"
-             + account["auth_state"] + b'?.state??"signedOut",supported:!' + account["user"] + b"?.isAdc&&!"
-             + account["auth_state"] + b"?.context?.isGcpTos,Section:" + layout["section"] + b",Rows:" + layout["rows"]
+    profile_refresh = unique(
+        rb"\bfunction (?P<hook>" + IDENTIFIER + rb')\(\)\{var [^;]{1,360}?\.get\("models"\)\?\.geminiModelsOnly'
+        + rb'.{1,600}?isDisposed:\(\)=>.{1,150}?,ifFetchFails:"keepStatus"',
+        source, "profile refresh hook",
+    )["hook"]
+    mount = (MOUNT_START + react + b".createElement(antigravityExtrasAccountPanel,{react:" + react + b",auth:" + auth
+             + b",useSelect:" + account["select"] + b",useRefreshProfile:" + profile_refresh
+             + b",currentEmail:" + account["user"] + b"?.email,authState:" + (state["state"] or state["derived"])
+             + b",supported:!" + account["user"] + b"?.isAdc&&!" + gcp
+             + b",Section:" + layout["section"] + b",Rows:" + layout["rows"]
              + b",Row:" + widgets["row"] + b",Button:" + widgets["button"] + b"})," + MOUNT_END)
     return source[:title.end()] + mount + source[title.end():] + PAYLOAD_START + payload + PAYLOAD_END
 

@@ -1,6 +1,6 @@
-function antigravityCtxRenderStats(react, stateContext, useStateSelector, emptyProvider, Tooltip) {
+function antigravityExtrasRenderStats(react, stateContext, useStateSelector, emptyProvider, Tooltip) {
     const provider = react.useContext(stateContext)?.cascadeContext?.state?.agentStateProvider ?? emptyProvider;
-    const usage = useStateSelector(provider, antigravityCtxStatsSelector);
+    const usage = useStateSelector(provider, antigravityExtrasStatsSelector);
     const tooltipId = react.useId();
     const used = usage?.estimatedTokensUsed;
     const total = usage?.maxContextTokens;
@@ -13,7 +13,7 @@ function antigravityCtxRenderStats(react, stateContext, useStateSelector, emptyP
     const circle = { cx: 6, cy: 6, r: 5, stroke: "currentColor", strokeWidth: 2, fill: "none" };
     return react.createElement(react.Fragment, null,
         react.createElement("span", {
-            "data-testid": "antigravity-ctx-stats",
+            "data-testid": "antigravity-extras-stats",
             "data-tooltip-id": tooltipId,
             "aria-label": `Context window: ${percent}% full. ${counts}`,
             className: "inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground",
@@ -38,4 +38,4 @@ function antigravityCtxRenderStats(react, stateContext, useStateSelector, emptyP
             ))
     );
 }
-const antigravityCtxStatsSelector = { selector: state => state?.contextWindowUsage };
+const antigravityExtrasStatsSelector = { selector: state => state?.contextWindowUsage };

@@ -49,8 +49,8 @@ RUNTIME_PROFILE_ANCHOR = re.compile(
 )
 ZIP_END = struct.Struct("<4s4H2IH")
 RENDERER_FILES = {"main.js", "jetbox.css", "compiled_tailwind.css"}
-STATS_START = b"function antigravityCtxStats("
-STATS_RENDERER = b"function antigravityCtxRenderStats("
+STATS_START = b"function antigravityExtrasStats("
+STATS_RENDERER = b"function antigravityExtrasRenderStats("
 JS_NAME = rb"[$A-Za-z_][$\w]*"
 FOOTER_ANCHOR = re.compile(
     rb"\bfunction " + JS_NAME + rb"\(\{cancelInvocation:" + JS_NAME
@@ -69,6 +69,12 @@ NATIVE_METER_ANCHOR = re.compile(
     + rb'\.get\("contextUsageIndicator"\)\?\?\s*!1\),\s*(?P<enabled>' + JS_NAME + rb")="
     + JS_NAME + rb'\("contextUsageIndicatorEnabled",(?P=default)\)===!0'
 )
+BUILTIN_METER_ANCHOR = re.compile(
+    rb"(?<![$\w])(?P<default>" + JS_NAME + rb")=" + JS_NAME + rb'\.get\("contextUsageIndicator"\)\?\?!1,\s*'
+    + rb"(?P<enabled>" + JS_NAME + rb")=" + JS_NAME
+    + rb'\("contextUsageIndicatorEnabled",(?P=default)\)===!0'
+)
+NATIVE_METER_MARKER = rb"/\* antigravity-extras native indicator:(?P<component>" + JS_NAME + rb") \*/"
 
 
 class UnsupportedBuild(ValueError):
@@ -97,16 +103,19 @@ def read_config():
         if not entry:
             continue
         key, separator, value = map(str.strip, entry.partition("="))
-        if not separator or key not in {"cap", "stats", "accounts"} or key in settings:
+        if not separator or key not in {"cap", "stats", "accounts", "skiptoolscheck"} or key in settings:
             raise ValueError(f"invalid or duplicate setting in {CONFIG}: {entry}")
         settings[key] = value
     if "cap" not in settings:
         raise ValueError(f"missing cap= setting in {CONFIG}")
     settings.setdefault("stats", "off")
     settings.setdefault("accounts", "off")
+    settings.setdefault("skiptoolscheck", "off")
     for toggle in ("stats", "accounts"):
         if settings[toggle] not in {"on", "off"}:
             raise ValueError(f"{toggle} in {CONFIG} must be on or off")
+    if settings["skiptoolscheck"] not in {"off", "first", "second"}:
+        raise ValueError(f"skiptoolscheck in {CONFIG} must be off, first, or second")
     parse_cap(settings["cap"])
     return settings
 
@@ -129,7 +138,7 @@ def atomic_replacement(path):
 
 def save_config(settings):
     with atomic_replacement(CONFIG) as staged:
-        staged.write("".join(f"{key}={settings[key]}\n" for key in ("cap", "stats", "accounts")).encode("ascii"))
+        staged.write("".join(f"{key}={settings[key]}\n" for key in ("cap", "stats", "accounts", "skiptoolscheck")).encode("ascii"))
         os.fchmod(staged.fileno(), 0o644)
 
 
@@ -247,8 +256,7 @@ def composer_stats_edits(script, footer, react, patched, enabled):
     picker_meter = model + b"&&" + meter + b","
     picker = find_anchor(
         script, rb'"flex items-center gap-1 min-w-0"\},\s*(?P<left>(?:' + re.escape(picker_meter)
-        + rb")?)" + re.escape(model) + rb",(?P<right>(?:" + re.escape(picker_meter) + rb")?)"
-        + re.escape(react) + rb"\.createElement\(" + JS_NAME + rb",\{agent:", "model picker row",
+        + rb")?)" + re.escape(model) + rb",(?P<right>(?:" + re.escape(picker_meter) + rb")?)", "model picker row",
     )
     if bool(picker["left"]) + bool(picker["right"]) != int(patched):
         raise UnsupportedBuild("composer stats placement does not match patch state")
@@ -260,18 +268,33 @@ def composer_stats_edits(script, footer, react, patched, enabled):
         + rb"\.createElement\(" + JS_NAME + rb",\{isRunning:", "send button row",
     )
 
-    native = find_anchor(script, NATIVE_METER_ANCHOR, "native indicator")
-    component, native_enabled = native.group("component", "enabled")
-    native_prefix = component + b"&&" + native_enabled + b"&&"
+    marker = b""
+    if NATIVE_METER_ANCHOR.search(script):
+        native = find_anchor(script, NATIVE_METER_ANCHOR, "native indicator")
+        component, native_enabled = native.group("component", "enabled")
+        native_prefix = component + b"&&" + native_enabled + b"&&"
+    else:
+        native = find_anchor(script, BUILTIN_METER_ANCHOR, "built-in indicator setting")
+        native_prefix = native["enabled"] + b"&&"
+        if patched:
+            component = find_anchor(script, NATIVE_METER_MARKER, "saved native indicator")["component"]
+        else:
+            component = find_anchor(
+                script, rb"contextUsageIndicator:" + re.escape(native_prefix) + JS_NAME
+                + rb"\?" + re.escape(react) + rb"\.createElement\((?P<component>" + JS_NAME
+                + rb"),\{conversationId:" + JS_NAME + rb"\}\):void 0,\s*slashCommandItems:",
+                "built-in indicator component",
+            )["component"]
+        marker = b"/* antigravity-extras native indicator:" + component + b" */"
     native_element = b"?" + react + b".createElement(" + component + b",{conversationId:"
-    patched_element = b"?" + react + b".createElement(antigravityCtxStats,{key:"
+    patched_element = b"?" + react + b".createElement(antigravityExtrasStats,{key:"
     mount = find_anchor(
-        script, rb"contextUsageIndicator:(?P<slot>" + (b"" if patched else re.escape(native_prefix))
+        script, rb"contextUsageIndicator:(?P<slot>" + (re.escape(marker) if patched else re.escape(native_prefix))
         + rb"(?P<conversation>" + JS_NAME + rb")" + re.escape(patched_element if patched else native_element)
         + rb"(?P=conversation)\}\):void 0),\s*slashCommandItems:", "indicator mount",
     )
     conversation = mount["conversation"]
-    expression = conversation + patched_element if enabled else native_prefix + conversation + native_element
+    expression = marker + conversation + patched_element if enabled else native_prefix + conversation + native_element
     return [
         (*picker.span("left"), b""),
         (*picker.span("right"), picker_meter if enabled else b""),
@@ -281,6 +304,8 @@ def composer_stats_edits(script, footer, react, patched, enabled):
 
 
 def renderer_script(script, enabled):
+    if b"function antigravityCtxStats(" in script and STATS_START not in script:
+        script = script.replace(b"antigravityCtxStats", b"antigravityExtrasStats")
     patched = STATS_START in script
     if not enabled and not patched:
         return script
@@ -307,7 +332,7 @@ def renderer_script(script, enabled):
         if not component.startswith(STATS_RENDERER) or STATS_START in component:
             raise ValueError("invalid packaged stats.js component")
         bindings = b",".join((*state.group("react", "context", "hook", "empty"), tooltip))
-        component = STATS_START + b"){return antigravityCtxRenderStats(" + bindings + b");}\n" + component
+        component = STATS_START + b"){return antigravityExtrasRenderStats(" + bindings + b");}\n" + component
 
     edits = composer_stats_edits(script, footer, react, patched, enabled)
     edits.append((start, footer.start(), component))
@@ -365,7 +390,7 @@ def plan_renderer_patches(binary, stats_enabled, accounts_enabled, attempt):
 
 
 def plan_account_patches(script, enabled):
-    marker = b"antigravity-ctx accounts start"
+    marker = b"antigravity-extras accounts start"
     source = ASAR.read_bytes() if enabled or ASAR.exists() else None
     if not enabled and (source is None or marker not in source) and (script is None or marker not in script):
         return script, None
@@ -385,7 +410,7 @@ def preserve_metadata(path, staged, source_stat):
     shutil.copystat(path, staged.name)
 
 
-def apply_settings(configured_cap, stats_enabled, accounts_enabled=False, *, restoring=False):
+def apply_settings(configured_cap, stats_enabled, accounts_enabled=False, skiptoolscheck_mode="off", *, restoring=False):
     failures = []
 
     def attempt(feature, plan):
@@ -406,6 +431,11 @@ def apply_settings(configured_cap, stats_enabled, accounts_enabled=False, *, res
             source = files.enter_context(path.open("rb"))
         edits = []
         if source is not None:
+            def plan_skiptoolscheck():
+                patches = runpy.run_path(str(ACCOUNT_RESOURCES / "skiptoolscheck-patch.py"))
+                return patches["plan"](source, skiptoolscheck_mode)
+
+            edits.extend(attempt("skiptoolscheck", plan_skiptoolscheck) or [])
             clamp = attempt("context cap", lambda: read_clamp(source, required=configured_cap is not None))
             if clamp is not None:
                 offsets, current_cap = clamp
@@ -446,7 +476,7 @@ def apply_settings(configured_cap, stats_enabled, accounts_enabled=False, *, res
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Configure Antigravity Desktop's context cap and composer meter.")
+    parser = argparse.ArgumentParser(description="Configure Antigravity Desktop extras.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("apply", help=f"apply the setting in {CONFIG}")
     commands.add_parser("restore", help="undo all patches without changing saved settings")
@@ -456,6 +486,8 @@ def main():
     stats_command.add_argument("value", choices=("on", "off"))
     accounts_command = commands.add_parser("accounts", help="enable or disable in-place account switching")
     accounts_command.add_argument("value", choices=("on", "off"))
+    skiptoolscheck_command = commands.add_parser("skiptoolscheck", help="pass at the local check (first) or after the Flash-Lite request (second), or restore checks (off)")
+    skiptoolscheck_command.add_argument("value", choices=("off", "first", "second"))
     args = parser.parse_args()
 
     try:
@@ -470,10 +502,11 @@ def main():
                 cap_command.error(str(error))
             settings["cap"] = args.cap.lower()
             save_config(settings)
-        elif args.command in {"stats", "accounts"}:
+        elif args.command in {"stats", "accounts", "skiptoolscheck"}:
             settings[args.command] = args.value
             save_config(settings)
-        apply_settings(parse_cap(settings["cap"]), settings["stats"] == "on", settings["accounts"] == "on")
+        apply_settings(parse_cap(settings["cap"]), settings["stats"] == "on", settings["accounts"] == "on",
+                       settings["skiptoolscheck"])
     except (OSError, ValueError) as error:
         parser.exit(1, f"antigravity-extras: {error}\n")
 
