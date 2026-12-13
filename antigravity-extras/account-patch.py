@@ -70,7 +70,7 @@ def patch_renderer(source, payload):
         source, "profile refresh hook",
     )["hook"]
     mount = (MOUNT_START + react + b".createElement(antigravityExtrasAccountPanel,{react:" + react + b",auth:" + auth
-             + b",useSelect:" + account["select"] + b",useRefreshProfile:" + profile_refresh
+             + b",useRefreshProfile:" + profile_refresh
              + b",currentEmail:" + account["user"] + b"?.email,authState:" + (state["state"] or state["derived"])
              + b",supported:!" + account["user"] + b"?.isAdc&&!" + gcp
              + b",Section:" + layout["section"] + b",Rows:" + layout["rows"]

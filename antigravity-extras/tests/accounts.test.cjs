@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const root = path.resolve(__dirname, '..');
 
-function panel({ rejected = false, busy = false, loaded = true, authState = 'signedIn', noResult = false } = {}) {
+function panel({ rejected = false, authState = 'signedIn', noResult = false } = {}) {
     const calls = [];
     const oldEmail = 'old@example.com', newEmail = 'new@example.com';
     const saved = [{ id: 'a'.repeat(32), email: newEmail }];
@@ -17,10 +17,6 @@ function panel({ rejected = false, busy = false, loaded = true, authState = 'sig
             const i = cursor++;
             if (!(i in slots)) slots[i] = initial;
             return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
-        },
-        useRef(initial) {
-            const i = cursor++;
-            return slots[i] ??= { current: initial };
         },
         useEffect(effect, deps) {
             const i = cursor++;
@@ -55,9 +51,7 @@ function panel({ rejected = false, busy = false, loaded = true, authState = 'sig
     };
     const context = vm.createContext({ window: { antigravityExtrasAccounts: bridge } });
     vm.runInContext(fs.readFileSync(path.join(root, 'accounts.js'), 'utf8'), context);
-    const summary = { trajectorySummaries: { hasLoadedInitialSummaries: loaded,
-        summaries: busy ? { agent: { status: 2 } } : {}, externalSummaries: {} } };
-    const props = { react, auth, useSelect: select => select(summary),
+    const props = { react, auth,
         useRefreshProfile: () => async () => { calls.push('refreshProfile'); },
         currentEmail: oldEmail, authState, supported: true,
         Section: 'section', Rows: 'rows', Row: 'row', Button: 'button' };
@@ -113,43 +107,11 @@ for (const authState of ['signedOut', 'licensePicker', 'validatingLogin']) {
     });
 }
 
-test('signed-out Login does not wait for authenticated agent summaries to load', async () => {
-    const view = await ready({ authState: 'signedOut', loaded: false });
-    const login = view.login(view.render());
-    assert.equal(login.props.disabled, false);
-    await login.props.onClick();
-    assert.equal(view.email, 'new@example.com');
-});
-
-test('signed-in Login still waits until running agents can be checked', async () => {
-    const view = await ready({ loaded: false });
-    const login = view.login(view.render());
-    assert.equal(login.props.disabled, true);
-    await login.props.onClick();
-    assert.deepEqual(view.calls, []);
-});
-
-test('a known running agent blocks signed-out switching even before the full list loads', async () => {
-    const view = await ready({ authState: 'signedOut', loaded: false, busy: true });
-    const login = view.login(view.render());
-    assert.equal(login.props.disabled, true);
-    await login.props.onClick();
-    assert.deepEqual(view.calls, []);
-});
-
 test('a missing authentication result is reported separately and rolled back', async () => {
     const view = await ready({ noResult: true });
     await view.login(view.render()).props.onClick();
     assert.equal(view.email, 'old@example.com');
     assert.match(view.errors(view.render())[0], /returned no authentication result/);
-});
-
-test('running agents disable Login and prevent account writes', async () => {
-    const view = await ready({ busy: true });
-    const login = view.login(view.render());
-    assert.equal(login.props.disabled, true);
-    await login.props.onClick();
-    assert.deepEqual(view.calls, []);
 });
 
 test('Electron bridge authorizes the local main frame before invoking the keyring', async () => {

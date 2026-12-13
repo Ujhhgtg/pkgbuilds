@@ -135,11 +135,12 @@ class FeatureTests(unittest.TestCase):
             server, asar = Path(folder) / "language_server", Path(folder) / "app.asar"
             shutil.copyfile(SERVERS[0], server)
             shutil.copyfile(ASAR, asar)
-            baseline = (server.read_bytes(), asar.read_bytes())
-            offset, blob = self.app["find_renderer_archive"](baseline[0])
             app = runpy.run_path(str(ROOT / "antigravity-extras"))
             app["apply_settings"].__globals__.update(SERVER=server, ASAR=asar,
                                                     STATS_SCRIPT=ROOT / "stats.js", ACCOUNT_RESOURCES=ROOT)
+            app["apply_settings"](None, False, False, restoring=True)
+            baseline = (server.read_bytes(), asar.read_bytes())
+            offset, blob = self.app["find_renderer_archive"](baseline[0])
             app["apply_settings"](750000, True, True)
             active = (server.read_bytes(), asar.read_bytes())
             self.assertNotEqual(active[0], baseline[0])

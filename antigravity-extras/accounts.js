@@ -1,15 +1,11 @@
-function antigravityExtrasAccountPanel({ react, auth, useSelect, useRefreshProfile, currentEmail, Section, Rows, Row, Button, authState, supported }) {
+function antigravityExtrasAccountPanel({ react, auth, useRefreshProfile, currentEmail, Section, Rows, Row, Button, authState, supported }) {
     const bridge = window.antigravityExtrasAccounts;
-    const activity = useSelect(antigravityExtrasAccountsActivity);
     const refreshProfile = useRefreshProfile();
     const [saved, setSaved] = react.useState([]);
     const [pending, setPending] = react.useState(false);
     const [error, setError] = react.useState("");
     const [loading, setLoading] = react.useState(true);
-    const activityNow = react.useRef(activity);
-    activityNow.current = activity;
     const signedIn = authState === "signedIn";
-    const activityBlocksSwitch = () => activityNow.current === "busy" || (signedIn && activityNow.current !== "idle");
     const [resolvedEmail, setResolvedEmail] = react.useState("");
     const profileEmail = currentEmail?.trim();
     const email = profileEmail || resolvedEmail;
@@ -39,7 +35,7 @@ function antigravityExtrasAccountPanel({ react, auth, useSelect, useRefreshProfi
         return response.result;
     };
     const run = async (operation, account) => {
-        if (pending || loading || (operation === "login" && activityBlocksSwitch())) return;
+        if (pending || loading) return;
         setPending(true);
         setError("");
         let previous;
@@ -54,7 +50,6 @@ function antigravityExtrasAccountPanel({ react, auth, useSelect, useRefreshProfi
                 const options = { timeoutMs: 15000 };
                 const liveEmail = signedIn ? (await client.getUserStatus({}, options)
                     .then(response => response.userStatus?.email?.trim()).catch(() => "")) || email : null;
-                if (activityBlocksSwitch()) throw new Error("Wait for running agents to finish before switching accounts.");
                 previous = await call("switch", account.id, liveEmail || null, signedIn);
                 switched = true;
                 const { authResult } = await client.getAuthStatus({}, options);
@@ -95,28 +90,18 @@ function antigravityExtrasAccountPanel({ react, auth, useSelect, useRefreshProfi
     };
 
     const create = react.createElement;
-    const blocked = pending || loading || activityBlocksSwitch();
+    const busy = pending || loading;
     const button = (label, disabled, onClick) => create(Button, { size: "sm", variant: "secondary", disabled, onClick }, label);
     return create(Section, { title: "Switch Accounts" },
         create(Rows, null,
             create(Row, { label: "Add Account", description: "Save another Google account without switching.",
-                rightElement: button("Add", pending || loading, () => run("add")) }),
+                rightElement: button("Add", busy, () => run("add")) }),
             ...saved.map(account => {
                 const active = signedIn && account.email.toLowerCase() === email.toLowerCase();
                 return create(Row, { key: account.id, label: account.email, rightElement:
                     create("div", { className: "flex items-center gap-2" },
-                        button("Login", blocked || active, () => run("login", account)),
-                        button("Logout", pending || loading || active, () => run("remove", account))) });
+                        button("Login", busy || active, () => run("login", account)),
+                        button("Logout", busy || active, () => run("remove", account))) });
             }),
-            activity === "busy" && create("div", { className: "px-3 py-2 text-sm text-muted-foreground" }, "Wait for running agents to finish before switching accounts."),
             error && create("div", { className: "px-3 py-2 text-sm text-destructive", role: "alert" }, error)));
-}
-
-function antigravityExtrasAccountsActivity(state) {
-    const summaries = state.trajectorySummaries;
-    if (!summaries) return "unknown";
-    const running = [summaries.summaries, summaries.externalSummaries].some(group =>
-        Object.values(group ?? {}).some(summary => !summary.killed &&
-            (summary.hasRunningSubagents || [2, 3, 4].includes(summary.status))));
-    return running ? "busy" : summaries.hasLoadedInitialSummaries ? "idle" : "unknown";
 }

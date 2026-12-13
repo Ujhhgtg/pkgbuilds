@@ -101,18 +101,17 @@ sudo /usr/bin/antigravity-extras accounts off
 After enabling the patch and relaunching Antigravity Desktop, open
 **Settings → Account → Switch Accounts** in a local window.
 
-- **Add** opens Google sign-in in a separate session and saves the new account without switching. You can add accounts while agents are running.
-- **Login** validates and switches to a saved account without signing out first or reloading. History, projects, and open panels stay in place. If Antigravity rejects a saved sign-in, the switcher restores the previous session and shows an error; remove the rejected account with **Logout** and add it again.
+- **Add** opens Google sign-in in a separate session and saves the new account without switching.
+- **Login** validates and switches to a saved account without signing out first or reloading, including while agents are running. History, projects, and open panels stay in place. If Antigravity rejects a saved sign-in, the switcher restores the previous session and shows an error; remove the rejected account with **Logout** and add it again.
 - **Logout** removes an inactive account from the local keyring; it doesn't log out of Google in the browser or revoke a grant.
 
 Every saved account stays visible, including the one you're signed into. Its
 **Login** and **Logout** buttons are disabled while it's active. If the account
 you're signed into hasn't been saved yet, it is saved automatically when you
 switch. You can also select a saved account while signed out or in an incomplete
-sign-in flow, without signing into another account first. Signed-out switching
-does not wait for authenticated agent summaries to load. Login waits for known
-running agents to finish. An unidentified previous credential is kept as a
-temporary rollback snapshot and removed after the switch or rollback succeeds.
+sign-in flow, without signing into another account first. An unidentified
+previous credential is kept as a temporary rollback snapshot and removed after
+the switch or rollback succeeds.
 If authentication fails, the switcher displays Antigravity's returned reason
 when available; a failed validation does not by itself mean the account must
 be removed and added again.
