@@ -63,16 +63,17 @@ STATE_ANCHOR = re.compile(
     + rb"\?\.cascadeContext\.state\.agentStateProvider\?\?(?P<empty>" + JS_NAME + rb"),\s*"
     + JS_NAME + rb"=(?P<hook>" + JS_NAME + rb")\(" + JS_NAME + rb"," + JS_NAME + rb"\);"
 )
+METER_SETTING_KEY = rb'(?:"contextUsageIndicatorEnabled"|' + JS_NAME + rb"\.CONTEXT_USAGE_INDICATOR_ENABLED)"
 NATIVE_METER_ANCHOR = re.compile(
     rb"(?<![$\w])(?P<component>" + JS_NAME + rb")=" + JS_NAME + rb"\?\.contextUsageIndicator\?\.Indicator,\s*"
     + rb"(?P<default>" + JS_NAME + rb")=!!(?P=component)&&\(" + JS_NAME
     + rb'\.get\("contextUsageIndicator"\)\?\?\s*!1\),\s*(?P<enabled>' + JS_NAME + rb")="
-    + JS_NAME + rb'\("contextUsageIndicatorEnabled",(?P=default)\)===!0'
+    + JS_NAME + rb"\(" + METER_SETTING_KEY + rb",(?P=default)\)===!0"
 )
 BUILTIN_METER_ANCHOR = re.compile(
     rb"(?<![$\w])(?P<default>" + JS_NAME + rb")=" + JS_NAME + rb'\.get\("contextUsageIndicator"\)\?\?!1,\s*'
     + rb"(?P<enabled>" + JS_NAME + rb")=" + JS_NAME
-    + rb'\("contextUsageIndicatorEnabled",(?P=default)\)===!0'
+    + rb"\(" + METER_SETTING_KEY + rb",(?P=default)\)===!0"
 )
 NATIVE_METER_MARKER = rb"/\* antigravity-extras native indicator:(?P<component>" + JS_NAME + rb") \*/"
 
@@ -315,7 +316,7 @@ def renderer_script(script, enabled):
     react = state["react"]
     tooltip = find_anchor(
         script, rb"\b(?:var|const) (?P<tooltip>" + JS_NAME + rb")=" + re.escape(react)
-        + rb"\.memo\(\(\{id:" + JS_NAME + rb",content:" + JS_NAME + rb",children:" + JS_NAME + rb",place:",
+        + rb"\.memo\((?:function)?\(\{id:" + JS_NAME + rb",content:" + JS_NAME + rb",children:" + JS_NAME + rb",place:",
         "tooltip",
     )["tooltip"]
     start = footer.start()
@@ -341,14 +342,59 @@ def renderer_script(script, enabled):
     return script
 
 
-def repack_renderer(blob, script):
+def pack_zip(entries, levels, stored=()):
     output = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(blob)) as archive, zipfile.ZipFile(output, "w") as replacement:
-        for entry in archive.infolist():
-            data = script if entry.filename == "main.js" else archive.read(entry)
-            replacement.writestr(entry, data, compresslevel=9)
-    result = output.getvalue()
+    with zipfile.ZipFile(output, "w") as replacement:
+        for entry, data in entries:
+            info = zipfile.ZipInfo(entry.filename, date_time=entry.date_time)
+            info.compress_type = zipfile.ZIP_STORED if entry.filename in stored else entry.compress_type
+            info.external_attr = entry.external_attr
+            info.flag_bits = entry.flag_bits
+            level = levels.get(entry.filename, 6) if info.compress_type == zipfile.ZIP_DEFLATED else None
+            replacement.writestr(info, data, compresslevel=level)
+    return output.getvalue()
+
+
+def repack_renderer(blob, script):
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        entries = [(entry, script if entry.filename == "main.js" else archive.read(entry))
+                   for entry in archive.infolist()]
+    levels = {"main.js": 9}
+    result = pack_zip(entries, levels)
     padding = len(blob) - len(result)
+    if padding < 0:
+        for entry, _ in sorted(entries, key=lambda item: item[0].compress_size, reverse=True):
+            if entry.filename == "main.js" or entry.compress_type != zipfile.ZIP_DEFLATED:
+                continue
+            levels[entry.filename] = 9
+            result = pack_zip(entries, levels)
+            padding = len(blob) - len(result)
+            if padding >= 0:
+                break
+    if padding > 65535:
+        for level in (6, 5, 4, 3, 2, 1):
+            levels["main.js"] = level
+            result = pack_zip(entries, levels)
+            padding = len(blob) - len(result)
+            if padding <= 65535:
+                break
+        if padding < 0:
+            levels["main.js"] = min(9, levels["main.js"] + 1)
+            result = pack_zip(entries, levels)
+            padding = len(blob) - len(result)
+        stored = set()
+        if padding > 65535:
+            for entry, data in sorted(entries, key=lambda item: item[0].file_size - item[0].compress_size, reverse=True):
+                if entry.filename == "main.js" or entry.compress_type != zipfile.ZIP_DEFLATED or not data:
+                    continue
+                gain = entry.file_size - entry.compress_size
+                if gain <= 0 or padding - gain < 0:
+                    continue
+                stored.add(entry.filename)
+                result = pack_zip(entries, levels, stored)
+                padding = len(blob) - len(result)
+                if padding <= 65535:
+                    break
     if not 0 <= padding <= 65535:
         raise UnsupportedBuild("patched renderer archive cannot fit in its original space")
     return result[:-2] + struct.pack("<H", padding) + bytes(padding)

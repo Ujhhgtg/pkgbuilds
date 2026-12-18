@@ -8,7 +8,13 @@ PAYLOAD_START = b"\n/* antigravity-extras accounts start */\n"
 PAYLOAD_END = b"\n/* antigravity-extras accounts end */\n"
 MOUNT_START = b"/* antigravity-extras account panel start */"
 MOUNT_END = b"/* antigravity-extras account panel end */"
-ACCOUNT_TITLE = rb',\{title:"Account",description:"Manage your plan, credentials, and general preferences\."\},'
+ACCOUNT_TITLE = (
+    rb',\s*\{title:(?:"Account"|' + IDENTIFIER + rb')(?:,\s*titleAction:[\s\S]{1,800}?)?'
+    + rb',\s*description:(?:"Manage your plan, credentials, and general preferences\."|' + IDENTIFIER + rb')\}'
+    + rb',(?=\s*(?:' + IDENTIFIER + rb'&&)?' + IDENTIFIER + rb'\.createElement\(' + IDENTIFIER
+    + rb',\s*\{title:(?:"General"|' + IDENTIFIER + rb')\},\s*' + IDENTIFIER + rb'\.createElement\('
+    + IDENTIFIER + rb',\s*null,\s*' + IDENTIFIER + rb'\.createElement\("div",\s*\{id:"account-telemetry")'
+)
 
 
 def unique(pattern, source, label):
@@ -32,7 +38,7 @@ def patch_renderer(source, payload):
     title = unique(ACCOUNT_TITLE, source, "Account page")
     react = unique(rb"(?P<react>" + IDENTIFIER + rb")\.createElement\(" + IDENTIFIER + rb"$",
                    source[title.start() - 200:title.start()], "React binding")["react"]
-    preceding = source[max(0, title.start() - 4500):title.start()]
+    preceding = source[max(0, title.start() - 8000):title.start()]
     auth_hooks = [match["hook"] for match in re.finditer(
         rb"\bfunction (?P<hook>" + IDENTIFIER + rb")\(\)\{return " + IDENTIFIER
         + rb"\(\)\.core\.authService\}", source)]
@@ -42,7 +48,7 @@ def patch_renderer(source, payload):
     auth = unique(rb"(?<![$\w])(?P<auth>" + IDENTIFIER + rb")=(?:" + auth_expression + rb"),",
                   preceding, "authentication service")["auth"]
     account = unique(
-        rb"(?<![$\w])(?P<user>" + IDENTIFIER + rb")=(?P<select>" + IDENTIFIER + rb")\(" + IDENTIFIER + rb"\),"
+        rb"(?<![$\w])(?P<user>" + IDENTIFIER + rb")=(?P<select>" + IDENTIFIER + rb")\(" + IDENTIFIER + rb"\),\s*"
         + rb"(?P<auth_state>" + IDENTIFIER + rb")=(?P=select)\(" + IDENTIFIER + rb"\),",
         preceding, "account store",
     )
@@ -57,12 +63,13 @@ def patch_renderer(source, payload):
                  + rb"\?\.context\.isGcpTos\?\?!1,", state_source, "Google Cloud state")["gcp"]
     page = source[title.end():title.end() + 5000]
     element = re.escape(react + b".createElement(")
-    layout = unique(element + rb"(?P<section>" + IDENTIFIER + rb'),\{title:"General"\},\s*'
-                    + element + rb"(?P<rows>" + IDENTIFIER + rb"),null,", page, "section layout")
-    widgets = unique(element + rb"(?P<row>" + IDENTIFIER + rb'),\{label:"Email",description:'
-                     + rb'(?:' + IDENTIFIER + rb'\?"Hidden":)?' + re.escape(account["user"])
-                     + rb"\?\.email,rightElement:[\s\S]{1,300}?"
-                     + element + rb"(?P<button>" + IDENTIFIER + rb'),\{variant:"secondary",\s*size:"sm"',
+    layout = unique(element + rb"(?P<section>" + IDENTIFIER + rb'),\s*\{title:(?:"General"|' + IDENTIFIER + rb')\},\s*'
+                    + element + rb"(?P<rows>" + IDENTIFIER + rb'),\s*null,\s*'
+                    + element + rb'"div",\s*\{id:"account-telemetry"', page, "section layout")
+    widgets = unique(element + rb"(?P<row>" + IDENTIFIER + rb'),\s*\{label:(?:"Email"|' + IDENTIFIER + rb"),\s*description:"
+                     + rb'(?:' + IDENTIFIER + rb'\?(?:"Hidden"|' + IDENTIFIER + rb"):)?" + re.escape(account["user"])
+                     + rb"\?\.email,\s*rightElement:[\s\S]{1,350}?"
+                     + element + rb"(?P<button>" + IDENTIFIER + rb'),\s*\{variant:"secondary",\s*size:"sm"',
                      page, "account widgets")
     profile_refresh = unique(
         rb"\bfunction (?P<hook>" + IDENTIFIER + rb')\(\)\{var [^;]{1,360}?\.get\("models"\)\?\.geminiModelsOnly'

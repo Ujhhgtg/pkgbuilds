@@ -156,14 +156,19 @@ class BinaryTests(unittest.TestCase):
             self.skipTest("fixtures contain no alternate model request path")
 
     def test_equivalent_nop_encoding_needs_no_build_entry(self):
+        replacements = {
+            b"\x0f\x1f\x00": b"\x0f\x1f\x01",          # nop [rcx] instead of nop [rax].
+            b"\x0f\x1f\x40\x00": b"\x0f\x1f\x41\x00",  # nop [rcx+0] instead of nop [rax+0].
+            b"\x0f\x1f\x84\x00\x00\x00\x00\x00": b"\x0f\x1f\x84\x01\x00\x00\x00\x00",
+        }
         for path in BINARIES:
             with stock_copy(path) as staged:
                 layout = discover(staged)
-                nop = next(i for i in layout["second"]["instructions"] if bytes(i.bytes) == b"\x0f\x1f\x00")
+                nop = next(i for i in layout["second"]["instructions"] if bytes(i.bytes) in replacements)
                 with mmap.mmap(staged.fileno(), 0, access=mmap.ACCESS_READ) as contents:
                     offset = PATCH["Image"](contents).offset(nop.address, nop.size)
                 staged.seek(offset)
-                staged.write(b"\x0f\x1f\x01")  # nop [rcx] instead of nop [rax].
+                staged.write(replacements[bytes(nop.bytes)])
                 staged.flush()
                 baseline = digest(staged)
                 for mode in ("first", "second", "off"):

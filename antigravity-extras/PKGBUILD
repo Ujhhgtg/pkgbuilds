@@ -1,6 +1,6 @@
 pkgname=antigravity-extras
 pkgver=0.3.0
-pkgrel=14
+pkgrel=15
 pkgdesc='Context cap, composer meter, account switching, and tool check controls for Antigravity Desktop'
 arch=('x86_64')
 url='https://github.com/Ujhhgtg/pkgbuilds/tree/master/antigravity-extras'
@@ -11,7 +11,7 @@ optdepends=('python-gobject: switch saved Google accounts through the desktop ke
 backup=("etc/$pkgname.conf")
 source=("$pkgname" "$pkgname.conf" "$pkgname.hook" "$pkgname-restore.hook" 'README.md' 'stats.js' 'LICENSE'
         'accounts.js' 'account-host.js' 'account-keyring.py' 'account-patch.py' 'skiptoolscheck-patch.py')
-sha256sums=('79f370a448342b3e73ca7dbce046a52ea6e512d672946b61e83388f481d737af'
+sha256sums=('5e465ca9f4e898c14aa4db7dad2d88ff69c0bec80b6243e4be31738d38973677'
             '1cc3992aab9c30cd89ecec0d22669fa6ae61c5f2b68191dee98441e8552e3304'
             'c884f9d7dbf6fcca0fe84ae898619ff4f5ba049cab38e605a1b417042af962f2'
             '354cf87aa66f3be96e84996ca867e769490d794ef398354547e0c796df8911fc'
@@ -21,7 +21,7 @@ sha256sums=('79f370a448342b3e73ca7dbce046a52ea6e512d672946b61e83388f481d737af'
             '60cc031d7f266de9aa993684c7cb3940b2e363397e54af934218da406754da05'
             '94769ed1bbffbef43ffc9b6520543275ba3ca8cfbe110f2f77ab755a9daa5fa8'
             '90aa97916a0fb25e2d2d4552169adae2758840d88cb4816906d3b3c81bfcad27'
-            'a88a6b23d5d2fdaa06063f54617c2aed815df8559f6e468fe1d72bfdbe5c0d45'
+            'bf9c8e9f2735a7e9a90c02ddf9a4608fb6bfc50d9b6fd93812132e26c99e8a46'
             'ca81c7d2b467b27ae18c50558499aa98fa89576ac4335ef011d76e5bc7b5c0dc')
 
 package() {
