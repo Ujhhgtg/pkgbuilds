@@ -1,6 +1,6 @@
 pkgname=antigravity-extras
 pkgver=0.3.0
-pkgrel=15
+pkgrel=16
 pkgdesc='Context cap, composer meter, account switching, and tool check controls for Antigravity Desktop'
 arch=('x86_64')
 url='https://github.com/Ujhhgtg/pkgbuilds/tree/master/antigravity-extras'
@@ -19,7 +19,7 @@ sha256sums=('5e465ca9f4e898c14aa4db7dad2d88ff69c0bec80b6243e4be31738d38973677'
             '9937b210d1e31c907477126916114f0c52d7571cac16f8da2fe88157c3ad1b5c'
             'b7962200bd4cf6f593e38a58bc0f730804e7cf632875f64ae1344e75cc0e4ca3'
             '60cc031d7f266de9aa993684c7cb3940b2e363397e54af934218da406754da05'
-            '94769ed1bbffbef43ffc9b6520543275ba3ca8cfbe110f2f77ab755a9daa5fa8'
+            '80172827b91ff31824043e5ec31884ab8d2a2222e14e6885fe956131259d10e1'
             '90aa97916a0fb25e2d2d4552169adae2758840d88cb4816906d3b3c81bfcad27'
             'bf9c8e9f2735a7e9a90c02ddf9a4608fb6bfc50d9b6fd93812132e26c99e8a46'
             'ca81c7d2b467b27ae18c50558499aa98fa89576ac4335ef011d76e5bc7b5c0dc')

@@ -17,12 +17,15 @@
     const { execFile } = require("node:child_process");
     const { createInterface } = require("node:readline");
     const { getLocalHubWindows, getHubWebContents } = require("./utils");
-    const { getLsPort } = require("./languageServer");
+    const { getLsPort, getLsBaseUrl } = require("./languageServer");
     let running = false;
     ipcMain.handle(channel, async (event, request) => {
         const frame = event.senderFrame;
-        if (!frame || frame !== event.sender.mainFrame ||
-            new URL(frame.url).origin !== `https://127.0.0.1:${getLsPort()}` ||
+        const expectedOrigin = typeof getLsBaseUrl === "function"
+            ? getLsBaseUrl()
+            : (getLsPort() > 0 ? `https://127.0.0.1:${getLsPort()}` : null);
+        if (!frame || frame !== event.sender.mainFrame || !expectedOrigin ||
+            new URL(frame.url).origin !== new URL(expectedOrigin).origin ||
             !getLocalHubWindows().some(window => getHubWebContents(window) === event.sender)) {
             throw new Error("Switch Accounts is only available in a local Antigravity window.");
         }

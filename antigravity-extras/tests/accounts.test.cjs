@@ -115,31 +115,36 @@ test('a missing authentication result is reported separately and rolled back', a
 });
 
 test('Electron bridge authorizes the local main frame before invoking the keyring', async () => {
-    let handler;
-    const sender = { mainFrame: { url: 'https://127.0.0.1:12345/' } };
-    const context = vm.createContext({ process: { type: 'browser' }, URL,
-        require(name) {
-            if (name === 'electron') return { ipcMain: { handle(channel, callback) {
-                assert.equal(channel, 'antigravity-extras:accounts'); handler = callback;
-            } } };
-            if (name === './utils') return { getLocalHubWindows: () => [sender], getHubWebContents: value => value };
-            if (name === './languageServer') return { getLsPort: () => 12345 };
-            if (name === 'node:child_process') return { execFile(file, args, options, done) {
-                assert.equal(file, '/usr/bin/python');
-                assert.equal(args[1], '/usr/share/antigravity-extras/account-keyring.py');
-                return { stdin: { on() {}, end(input) {
-                    assert.equal(JSON.parse(input).action, 'list');
-                    setImmediate(() => done(null, '{"result":[]}\n'));
+    for (const { origin, languageServer } of [
+        { origin: 'https://127.0.0.1:12345', languageServer: { getLsPort: () => 12345 } },
+        { origin: 'http://127.0.0.1:12345', languageServer: { getLsPort: () => 12345, getLsBaseUrl: () => 'http://127.0.0.1:12345' } },
+    ]) {
+        let handler;
+        const sender = { mainFrame: { url: `${origin}/` } };
+        const context = vm.createContext({ process: { type: 'browser' }, URL,
+            require(name) {
+                if (name === 'electron') return { ipcMain: { handle(channel, callback) {
+                    assert.equal(channel, 'antigravity-extras:accounts'); handler = callback;
                 } } };
-            } };
-            return require(name);
-        } });
-    vm.runInContext(fs.readFileSync(path.join(root, 'account-host.js'), 'utf8'), context);
-    const event = { sender, senderFrame: sender.mainFrame };
-    assert.equal(JSON.stringify(await handler(event, { action: 'list' })), '{"result":[]}');
-    await assert.rejects(handler({ ...event, senderFrame: { ...sender.mainFrame } }, { action: 'list' }), /local Antigravity/);
-    sender.mainFrame.url = 'https://example.com/';
-    await assert.rejects(handler(event, { action: 'list' }), /local Antigravity/);
-    sender.mainFrame.url = 'https://127.0.0.1:12345/';
-    await assert.rejects(handler(event, { action: 'switch', id: 'invalid', signedIn: true }), /Invalid account/);
+                if (name === './utils') return { getLocalHubWindows: () => [sender], getHubWebContents: value => value };
+                if (name === './languageServer') return languageServer;
+                if (name === 'node:child_process') return { execFile(file, args, options, done) {
+                    assert.equal(file, '/usr/bin/python');
+                    assert.equal(args[1], '/usr/share/antigravity-extras/account-keyring.py');
+                    return { stdin: { on() {}, end(input) {
+                        assert.equal(JSON.parse(input).action, 'list');
+                        setImmediate(() => done(null, '{"result":[]}\n'));
+                    } } };
+                } };
+                return require(name);
+            } });
+        vm.runInContext(fs.readFileSync(path.join(root, 'account-host.js'), 'utf8'), context);
+        const event = { sender, senderFrame: sender.mainFrame };
+        assert.equal(JSON.stringify(await handler(event, { action: 'list' })), '{"result":[]}');
+        await assert.rejects(handler({ ...event, senderFrame: { ...sender.mainFrame } }, { action: 'list' }), /local Antigravity/);
+        sender.mainFrame.url = 'https://example.com/';
+        await assert.rejects(handler(event, { action: 'list' }), /local Antigravity/);
+        sender.mainFrame.url = `${origin}/`;
+        await assert.rejects(handler(event, { action: 'switch', id: 'invalid', signedIn: true }), /Invalid account/);
+    }
 });
